@@ -61,6 +61,7 @@ class LGAPClimateModel:
 
         # Write control
         self.write_update_pending = False
+        self.write_in_flight_ = False
         self.write_cooldown_remaining_ = 0
 
         # Locks
@@ -155,6 +156,12 @@ class LGAPClimateModel:
 
     def generate_request(self):
         """Generate a READ or WRITE request. Returns (is_write, payload_dict)."""
+        if self.write_in_flight_:
+            # previous WRITE got no response -> send it again
+            self._log("W", "No response to last WRITE, re-sending")
+            self.write_update_pending = True
+            self.write_in_flight_ = False
+
         is_write = self.write_update_pending
         payload = {
             "power_state": self.power_state_,
@@ -163,6 +170,9 @@ class LGAPClimateModel:
             "fan_speed": self.fan_speed_,
             "target_temperature": self.target_temperature_,
         }
+        # the pending write is now on the bus
+        self.write_in_flight_ = self.write_update_pending
+        self.write_update_pending = False
         return is_write, payload
 
     # -- on_message_received() mirrors handle_on_message_received() lines 694-1161 --
@@ -174,9 +184,11 @@ class LGAPClimateModel:
         Returns True if state was published to HA.
         """
         publish_update = False
-        write_was_pending = self.write_update_pending
+        # was the request this message answers a WRITE? (not: is a write pending now)
+        write_was_pending = self.write_in_flight_
+        self.write_in_flight_ = False
 
-        if not self.write_update_pending and self.write_cooldown_remaining_ == 0:
+        if not write_was_pending and not self.write_update_pending and self.write_cooldown_remaining_ == 0:
             # -- Mode / power state --
             if power_state != self.power_state_ or mode != self.mode_:
                 ha_mode = LGAP_MODE_REVERSE.get(mode, MODE_OFF)
@@ -257,7 +269,6 @@ class LGAPClimateModel:
         # Cooldown management (uses write_was_pending, not current flag)
         if write_was_pending:
             self._log("V", "Write response processed, starting cooldown (2 cycles)")
-            self.write_update_pending = False
             self.write_cooldown_remaining_ = 2
         elif self.write_cooldown_remaining_ > 0:
             self.write_cooldown_remaining_ -= 1

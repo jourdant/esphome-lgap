@@ -21,7 +21,8 @@ tests/
 ├── test_control.py          # Home Assistant command flow
 ├── test_lock_enforcement.py # Temperature, mode, fan speed, and power-only locks
 ├── test_timer.py            # Sleep timer lifecycle
-└── test_ha_wall_conflicts.py # HA vs wall panel race conditions
+├── test_ha_wall_conflicts.py # HA vs wall panel race conditions
+└── test_inflight.py          # HA commands arriving while a request is in flight
 ```
 
 ### `lgap_model.py` — State Machine Model
@@ -47,6 +48,8 @@ Three classes orchestrate a realistic LGAP polling loop:
 Key helper methods on `Simulation`:
 
 - `run_cycles(n)` — Run multiple poll cycles
+- `run_cycle_with_command_in_flight(**kwargs)` — Run one poll where an HA command arrives after the request was sent but before its response is processed
+- `run_cycle_no_response(delivered=False)` — Run one poll whose response is lost (request lost, or applied by the AC with only the response lost)
 - `ha_command(mode=..., temperature=..., fan_mode=...)` — Simulate a Home Assistant service call
 - `ha_turn_on()` / `ha_turn_off()` — Convenience wrappers
 

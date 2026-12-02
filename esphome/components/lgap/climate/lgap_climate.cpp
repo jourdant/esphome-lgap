@@ -659,6 +659,14 @@ namespace esphome
 
     void LGAPHVACClimate::handle_generate_lgap_request(std::vector<uint8_t> &message, uint8_t &request_id)
     {
+      // the previous WRITE got no (valid) response, so it may not have been applied: send it again
+      if (this->write_in_flight_)
+      {
+        ESP_LOGW(TAG, "Zone %d: no response to last WRITE, re-sending", this->zone_number);
+        this->write_update_pending = true;
+        this->write_in_flight_ = false;
+      }
+
       ESP_LOGV(TAG, "Generating %s request message for zone %d...", (this->write_update_pending ? "WRITE" : "READ"), this->zone_number);
 
       // only create a write request if there is a pending message
@@ -687,6 +695,11 @@ namespace esphome
       // blank val for checksum then replace with calculation
       message.push_back(0);
       message[7] = this->parent_->calculate_checksum(message);
+
+      // The pending write is now on the bus. A control() call from now on sets
+      // write_update_pending again and is sent with the next request.
+      this->write_in_flight_ = this->write_update_pending;
+      this->write_update_pending = false;
     }
 
     // todo: add handling for when mode change is requested but mode is already on with another zone, ie can't choose heat when cool is already on
@@ -701,7 +714,10 @@ namespace esphome
         return;
 
       bool publish_update = false;
-      bool write_was_pending = this->write_update_pending;
+      // Was the request this message answers a WRITE? Not: is a write pending now.
+      // A command that arrived while a READ was in flight must not be treated as sent.
+      bool write_was_pending = this->write_in_flight_;
+      this->write_in_flight_ = false;
 
       // process clean message as checksum already checked before reaching this point
       uint8_t power_state = (message[1] & 1);
@@ -722,7 +738,7 @@ namespace esphome
       // Don't update control state from device while a write command is pending
       // This prevents the device's old state from overwriting the user's new command
       // But we still want to update measurement data (temp, load byte) below
-      if (!this->write_update_pending && this->write_cooldown_remaining_ == 0)
+      if (!write_was_pending && !this->write_update_pending && this->write_cooldown_remaining_ == 0)
       {
         // Control lock state (message[1] bit2 based on protocol TX4 layout)
         bool control_lock = (message[1] & 0x04) != 0;
@@ -1157,7 +1173,8 @@ namespace esphome
       if (write_was_pending)
       {
         ESP_LOGV(TAG, "Write response processed, starting cooldown (2 cycles)");
-        this->write_update_pending = false;
+        // write_update_pending was cleared when the frame was sent; if it is set again,
+        // a new command (or lock enforcement) arrived meanwhile and must still be sent.
         this->write_cooldown_remaining_ = 2;
       }
       else if (this->write_cooldown_remaining_ > 0)
