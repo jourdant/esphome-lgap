@@ -14,6 +14,11 @@ namespace esphome
       public:
         // float get_setup_priority() const override;
         bool write_update_pending{false};
+        // true while a WRITE frame is on the bus and its response has not been processed yet.
+        // write_update_pending is moved here when the frame is sent, so a control() call that
+        // arrives while a request is in flight sets write_update_pending again and is sent
+        // with the next request instead of being cleared by the in-flight response.
+        bool write_in_flight_{false};
         uint8_t write_cooldown_remaining_{0};
         
         void set_parent(LGAP *parent) { parent_ = parent; }

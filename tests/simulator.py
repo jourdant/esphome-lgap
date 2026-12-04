@@ -83,6 +83,34 @@ class Simulation:
         )
         self.cycle_count += 1
 
+    def run_cycle_with_command_in_flight(self, **kwargs):
+        """
+        Run one poll cycle where an HA command arrives while the request is on
+        the bus: the request frame is already sent, the response not yet
+        processed. On the ESP this happens because LGAP::loop() returns after
+        sending and the API (control()) runs before the response is read.
+        """
+        is_write, payload = self.esp.generate_request()
+        self.ha_command(**kwargs)
+        response = self.ac.process_request(is_write, payload)
+        self.esp.on_message_received(
+            power_state=response["power_state"],
+            mode=response["mode"],
+            fan_speed=response["fan_speed"],
+            target_temperature=response["target_temperature"],
+        )
+        self.cycle_count += 1
+
+    def run_cycle_no_response(self, delivered=False):
+        """
+        Run one poll cycle whose response is lost (timeout, bad checksum).
+        delivered=True: the AC received the request, only the response is lost.
+        """
+        is_write, payload = self.esp.generate_request()
+        if delivered:
+            self.ac.process_request(is_write, payload)
+        self.cycle_count += 1
+
     def run_cycles(self, n):
         """Run multiple poll cycles."""
         for _ in range(n):
